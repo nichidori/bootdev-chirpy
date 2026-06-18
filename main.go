@@ -6,6 +6,8 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"slices"
+	"strings"
 	"sync/atomic"
 )
 
@@ -65,10 +67,10 @@ func handleValidateChirp(w http.ResponseWriter, req *http.Request) {
 	}
 
 	type response struct {
-		Valid bool `json:"valid"`
+		CleanedBody string `json:"cleaned_body"`
 	}
 
-	r := response{Valid: true}
+	r := response{CleanedBody: replaceBadWords(c.Body)}
 	respondWithJSON(w, http.StatusOK, r)
 }
 
@@ -89,6 +91,19 @@ func (cfg *apiConfig) handleReset(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	w.Write([]byte("OK"))
+}
+
+func replaceBadWords(s string) string {
+	badWords := []string{"kerfuffle", "sharbert", "fornax"}
+
+	words := strings.Split(s, " ")
+	for i, w := range words {
+		if slices.Contains(badWords, strings.ToLower(w)) {
+			words[i] = "****"
+		}
+	}
+
+	return strings.Join(words, " ")
 }
 
 func (cfg *apiConfig) middlewareMetricInc(next http.Handler) http.Handler {
