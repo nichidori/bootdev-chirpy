@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/joho/godotenv"
 	_ "github.com/lib/pq"
@@ -19,12 +20,21 @@ import (
 
 type apiConfig struct {
 	dbQueries      *database.Queries
+	platform       string
 	fileServerHits atomic.Int32
+}
+
+type User struct {
+	ID        string `json:"id"`
+	CreatedAt string `json:"created_at"`
+	UpdatedAt string `json:"updated_at"`
+	Email     string `json:"email"`
 }
 
 func main() {
 	godotenv.Load(".env")
 	dbURL := os.Getenv("DB_URL")
+	platform := os.Getenv("PLATFORM")
 
 	db, err := sql.Open("postgres", dbURL)
 	if err != nil {
@@ -35,13 +45,17 @@ func main() {
 	dbQueries := database.New(db)
 	mux := http.NewServeMux()
 
-	cfg := apiConfig{dbQueries: dbQueries}
+	cfg := apiConfig{
+		dbQueries: dbQueries,
+		platform:  platform,
+	}
 
 	appHandler := http.StripPrefix("/app", http.FileServer(http.Dir(".")))
 
 	mux.Handle("/app/", cfg.middlewareMetricInc(appHandler))
 	mux.HandleFunc("GET /api/healthz", handleHealthz)
 	mux.HandleFunc("POST /api/validate_chirp", handleValidateChirp)
+	mux.HandleFunc("POST /api/users", cfg.handleCreateUser)
 	mux.HandleFunc("GET /admin/metrics", cfg.handleMetrics)
 	mux.HandleFunc("POST /admin/reset", cfg.handleReset)
 
@@ -91,6 +105,40 @@ func handleValidateChirp(w http.ResponseWriter, req *http.Request) {
 	respondWithJSON(w, http.StatusOK, r)
 }
 
+func (cfg *apiConfig) handleCreateUser(w http.ResponseWriter, req *http.Request) {
+	defer req.Body.Close()
+
+	dat, err := io.ReadAll(req.Body)
+	if err != nil {
+		respondWithError(w, http.StatusBadRequest, "Invalid request")
+		return
+	}
+
+	type request struct {
+		Email string `json:"email"`
+	}
+
+	var reqData request
+	if err := json.Unmarshal(dat, &reqData); err != nil {
+		respondWithError(w, http.StatusBadRequest, "Invalid request")
+		return
+	}
+
+	user, err := cfg.dbQueries.CreateUser(req.Context(), reqData.Email)
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	respData := User{
+		ID:        user.ID.String(),
+		CreatedAt: user.CreatedAt.UTC().Format(time.RFC3339),
+		UpdatedAt: user.UpdatedAt.UTC().Format(time.RFC3339),
+		Email:     user.Email,
+	}
+	respondWithJSON(w, http.StatusCreated, respData)
+}
+
 func (cfg *apiConfig) handleMetrics(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
@@ -104,6 +152,13 @@ func (cfg *apiConfig) handleMetrics(w http.ResponseWriter, req *http.Request) {
 }
 
 func (cfg *apiConfig) handleReset(w http.ResponseWriter, req *http.Request) {
+	if cfg.platform != "dev" {
+		respondWithError(w, http.StatusForbidden, "Forbidden")
+		return
+	}
+
+	cfg.dbQueries.DeleteAllUsers(req.Context())
+
 	cfg.fileServerHits.Store(0)
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
