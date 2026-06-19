@@ -1,24 +1,41 @@
 package main
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"sync/atomic"
+
+	"github.com/joho/godotenv"
+	_ "github.com/lib/pq"
+	"github.com/nichidori/chirpy/internal/database"
 )
 
 type apiConfig struct {
+	dbQueries      *database.Queries
 	fileServerHits atomic.Int32
 }
 
 func main() {
+	godotenv.Load(".env")
+	dbURL := os.Getenv("DB_URL")
+
+	db, err := sql.Open("postgres", dbURL)
+	if err != nil {
+		fmt.Println(err)
+		os.Exit(1)
+	}
+
+	dbQueries := database.New(db)
 	mux := http.NewServeMux()
 
-	cfg := apiConfig{}
+	cfg := apiConfig{dbQueries: dbQueries}
 
 	appHandler := http.StripPrefix("/app", http.FileServer(http.Dir(".")))
 
