@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/joho/godotenv"
 	_ "github.com/lib/pq"
+	"github.com/nichidori/chirpy/internal/auth"
 	"github.com/nichidori/chirpy/internal/database"
 )
 
@@ -67,6 +68,7 @@ func main() {
 	mux.HandleFunc("GET /api/chirps", cfg.handleGetAllChirps)
 	mux.HandleFunc("GET /api/chirps/{chirpID}", cfg.handleGetChirp)
 	mux.HandleFunc("POST /api/users", cfg.handleCreateUser)
+	mux.HandleFunc("POST /api/login", cfg.handleLogin)
 	mux.HandleFunc("GET /admin/metrics", cfg.handleMetrics)
 	mux.HandleFunc("POST /admin/reset", cfg.handleReset)
 
@@ -187,7 +189,8 @@ func (cfg *apiConfig) handleCreateUser(w http.ResponseWriter, req *http.Request)
 	}
 
 	type request struct {
-		Email string `json:"email"`
+		Email    string `json:"email"`
+		Password string `json:"password"`
 	}
 
 	var reqData request
@@ -196,7 +199,16 @@ func (cfg *apiConfig) handleCreateUser(w http.ResponseWriter, req *http.Request)
 		return
 	}
 
-	user, err := cfg.dbQueries.CreateUser(req.Context(), reqData.Email)
+	hashed_password, err := auth.HashPassword(reqData.Password)
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	user, err := cfg.dbQueries.CreateUser(req.Context(), database.CreateUserParams{
+		Email:          reqData.Email,
+		HashedPassword: hashed_password,
+	})
 	if err != nil {
 		respondWithError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -209,6 +221,47 @@ func (cfg *apiConfig) handleCreateUser(w http.ResponseWriter, req *http.Request)
 		Email:     user.Email,
 	}
 	respondWithJSON(w, http.StatusCreated, respData)
+}
+
+func (cfg *apiConfig) handleLogin(w http.ResponseWriter, req *http.Request) {
+	defer req.Body.Close()
+
+	dat, err := io.ReadAll(req.Body)
+	if err != nil {
+		respondWithError(w, http.StatusBadRequest, "Invalid request")
+		return
+	}
+
+	type request struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}
+
+	var reqData request
+	if err := json.Unmarshal(dat, &reqData); err != nil {
+		respondWithError(w, http.StatusBadRequest, "Invalid request")
+		return
+	}
+
+	user, err := cfg.dbQueries.GetUserByEmail(req.Context(), reqData.Email)
+	if err != nil {
+		respondWithError(w, http.StatusUnauthorized, "invalid email or password")
+		return
+	}
+
+	valid, err := auth.CheckPasswordHash(reqData.Password, user.HashedPassword)
+	if err != nil || !valid {
+		respondWithError(w, http.StatusUnauthorized, "invalid email or password")
+		return
+	}
+
+	respData := User{
+		ID:        user.ID.String(),
+		CreatedAt: user.CreatedAt.UTC().Format(time.RFC3339),
+		UpdatedAt: user.UpdatedAt.UTC().Format(time.RFC3339),
+		Email:     user.Email,
+	}
+	respondWithJSON(w, http.StatusOK, respData)
 }
 
 func (cfg *apiConfig) handleMetrics(w http.ResponseWriter, req *http.Request) {
