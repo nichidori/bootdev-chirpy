@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -115,5 +116,47 @@ func TestValidateJWT_WrongSecret(t *testing.T) {
 	_, err = ValidateJWT(tokenString, "wrong-secret")
 	if err == nil {
 		t.Errorf("ValidateJWT should return an error for a token signed with the wrong secret")
+	}
+}
+
+func TestGetBearerToken_Valid(t *testing.T) {
+	headers := http.Header{}
+	headers.Set("Authorization", "Bearer mytoken123")
+
+	token, err := GetBearerToken(headers)
+	if err != nil {
+		t.Errorf("GetBearerToken returned an error: %v", err)
+	}
+	if token != "mytoken123" {
+		t.Errorf("GetBearerToken returned wrong token: got %q, want %q", token, "mytoken123")
+	}
+}
+
+func TestGetBearerToken_NoHeader(t *testing.T) {
+	headers := http.Header{}
+
+	_, err := GetBearerToken(headers)
+	if err == nil {
+		t.Errorf("GetBearerToken should return an error when Authorization header is missing")
+	}
+}
+
+func TestGetBearerToken_Malformed(t *testing.T) {
+	headers := http.Header{}
+	headers.Set("Authorization", "Basic abc")
+
+	_, err := GetBearerToken(headers)
+	if err == nil {
+		t.Errorf("GetBearerToken should return an error for a non-Bearer Authorization header")
+	}
+}
+
+func TestGetBearerToken_MissingToken(t *testing.T) {
+	headers := http.Header{}
+	headers.Set("Authorization", "Bearer")
+
+	_, err := GetBearerToken(headers)
+	if err == nil {
+		t.Errorf("GetBearerToken should return an error when no token is present after Bearer")
 	}
 }

@@ -23,6 +23,7 @@ import (
 type apiConfig struct {
 	dbQueries      *database.Queries
 	platform       string
+	jwtSecret      string
 	fileServerHits atomic.Int32
 }
 
@@ -45,6 +46,7 @@ func main() {
 	godotenv.Load(".env")
 	dbURL := os.Getenv("DB_URL")
 	platform := os.Getenv("PLATFORM")
+	jwtSecret := os.Getenv("JWT_SECRET")
 
 	db, err := sql.Open("postgres", dbURL)
 	if err != nil {
@@ -58,6 +60,7 @@ func main() {
 	cfg := apiConfig{
 		dbQueries: dbQueries,
 		platform:  platform,
+		jwtSecret: jwtSecret,
 	}
 
 	appHandler := http.StripPrefix("/app", http.FileServer(http.Dir(".")))
@@ -96,8 +99,7 @@ func (cfg *apiConfig) handleCreateChirp(w http.ResponseWriter, req *http.Request
 	}
 
 	type request struct {
-		Body   string `json:"body"`
-		UserID string `json:"user_id"`
+		Body string `json:"body"`
 	}
 
 	var reqData request
@@ -106,14 +108,20 @@ func (cfg *apiConfig) handleCreateChirp(w http.ResponseWriter, req *http.Request
 		return
 	}
 
-	if len(reqData.Body) > 140 {
-		respondWithError(w, http.StatusBadRequest, "Chirp is too long")
+	jwt, err := auth.GetBearerToken(req.Header)
+	if err != nil {
+		respondWithError(w, http.StatusUnauthorized, "invalid token")
 		return
 	}
 
-	userId, err := uuid.Parse(reqData.UserID)
+	userId, err := auth.ValidateJWT(jwt, cfg.jwtSecret)
 	if err != nil {
-		respondWithError(w, http.StatusBadRequest, "Invalid user id")
+		respondWithError(w, http.StatusUnauthorized, "invalid token")
+		return
+	}
+
+	if len(reqData.Body) > 140 {
+		respondWithError(w, http.StatusBadRequest, "Chirp is too long")
 		return
 	}
 
@@ -233,8 +241,9 @@ func (cfg *apiConfig) handleLogin(w http.ResponseWriter, req *http.Request) {
 	}
 
 	type request struct {
-		Email    string `json:"email"`
-		Password string `json:"password"`
+		Email            string `json:"email"`
+		Password         string `json:"password"`
+		ExpiresInSeconds *int   `json:"expires_in_second"`
 	}
 
 	var reqData request
@@ -255,11 +264,30 @@ func (cfg *apiConfig) handleLogin(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	respData := User{
-		ID:        user.ID.String(),
-		CreatedAt: user.CreatedAt.UTC().Format(time.RFC3339),
-		UpdatedAt: user.UpdatedAt.UTC().Format(time.RFC3339),
-		Email:     user.Email,
+	expiresIn := time.Hour
+	if reqData.ExpiresInSeconds != nil {
+		expiresIn = time.Duration(*reqData.ExpiresInSeconds) * time.Second
+	}
+
+	jwt, err := auth.MakeJWT(user.ID, cfg.jwtSecret, expiresIn)
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	type response struct {
+		User
+		Token string `json:"token"`
+	}
+
+	respData := response{
+		User: User{
+			ID:        user.ID.String(),
+			CreatedAt: user.CreatedAt.UTC().Format(time.RFC3339),
+			UpdatedAt: user.UpdatedAt.UTC().Format(time.RFC3339),
+			Email:     user.Email,
+		},
+		Token: jwt,
 	}
 	respondWithJSON(w, http.StatusOK, respData)
 }
