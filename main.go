@@ -64,6 +64,7 @@ func main() {
 	mux.Handle("/app/", cfg.middlewareMetricInc(appHandler))
 	mux.HandleFunc("GET /api/healthz", handleHealthz)
 	mux.HandleFunc("POST /api/chirps", cfg.handleCreateChirp)
+	mux.HandleFunc("GET /api/chirps", cfg.handleGetAllChirps)
 	mux.HandleFunc("POST /api/users", cfg.handleCreateUser)
 	mux.HandleFunc("GET /admin/metrics", cfg.handleMetrics)
 	mux.HandleFunc("POST /admin/reset", cfg.handleReset)
@@ -130,6 +131,26 @@ func (cfg *apiConfig) handleCreateChirp(w http.ResponseWriter, req *http.Request
 		UserID:    chirp.UserID.String(),
 	}
 	respondWithJSON(w, http.StatusCreated, respData)
+}
+
+func (cfg *apiConfig) handleGetAllChirps(w http.ResponseWriter, req *http.Request) {
+	chirps, err := cfg.dbQueries.GetAllChirps(req.Context())
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	respData := []Chirp{}
+	for _, c := range chirps {
+		respData = append(respData, Chirp{
+			ID:        c.ID.String(),
+			CreatedAt: c.CreatedAt.UTC().Format(time.RFC3339),
+			UpdatedAt: c.UpdatedAt.UTC().Format(time.RFC3339),
+			Body:      c.Body,
+			UserID:    c.UserID.String(),
+		})
+	}
+	respondWithJSON(w, http.StatusOK, respData)
 }
 
 func (cfg *apiConfig) handleCreateUser(w http.ResponseWriter, req *http.Request) {
