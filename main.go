@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/joho/godotenv"
 	_ "github.com/lib/pq"
 	"github.com/nichidori/chirpy/internal/database"
@@ -29,6 +30,14 @@ type User struct {
 	CreatedAt string `json:"created_at"`
 	UpdatedAt string `json:"updated_at"`
 	Email     string `json:"email"`
+}
+
+type Chirp struct {
+	ID        string `json:"id"`
+	CreatedAt string `json:"created_at"`
+	UpdatedAt string `json:"updated_at"`
+	Body      string `json:"body"`
+	UserID    string `json:"user_id"`
 }
 
 func main() {
@@ -54,7 +63,7 @@ func main() {
 
 	mux.Handle("/app/", cfg.middlewareMetricInc(appHandler))
 	mux.HandleFunc("GET /api/healthz", handleHealthz)
-	mux.HandleFunc("POST /api/validate_chirp", handleValidateChirp)
+	mux.HandleFunc("POST /api/chirps", cfg.handleCreateChirp)
 	mux.HandleFunc("POST /api/users", cfg.handleCreateUser)
 	mux.HandleFunc("GET /admin/metrics", cfg.handleMetrics)
 	mux.HandleFunc("POST /admin/reset", cfg.handleReset)
@@ -73,7 +82,7 @@ func handleHealthz(w http.ResponseWriter, req *http.Request) {
 	w.Write([]byte("OK"))
 }
 
-func handleValidateChirp(w http.ResponseWriter, req *http.Request) {
+func (cfg *apiConfig) handleCreateChirp(w http.ResponseWriter, req *http.Request) {
 	defer req.Body.Close()
 
 	dat, err := io.ReadAll(req.Body)
@@ -82,27 +91,45 @@ func handleValidateChirp(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	type chirp struct {
-		Body string `json:"body"`
+	type request struct {
+		Body   string `json:"body"`
+		UserID string `json:"user_id"`
 	}
 
-	var c chirp
-	if err := json.Unmarshal(dat, &c); err != nil {
+	var reqData request
+	if err := json.Unmarshal(dat, &reqData); err != nil {
 		respondWithError(w, http.StatusBadRequest, "Invalid request")
 		return
 	}
 
-	if len(c.Body) > 140 {
+	if len(reqData.Body) > 140 {
 		respondWithError(w, http.StatusBadRequest, "Chirp is too long")
 		return
 	}
 
-	type response struct {
-		CleanedBody string `json:"cleaned_body"`
+	userId, err := uuid.Parse(reqData.UserID)
+	if err != nil {
+		respondWithError(w, http.StatusBadRequest, "Invalid user id")
+		return
 	}
 
-	r := response{CleanedBody: replaceBadWords(c.Body)}
-	respondWithJSON(w, http.StatusOK, r)
+	chirp, err := cfg.dbQueries.CreateChirp(req.Context(), database.CreateChirpParams{
+		Body:   reqData.Body,
+		UserID: userId,
+	})
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	respData := Chirp{
+		ID:        chirp.ID.String(),
+		CreatedAt: chirp.CreatedAt.UTC().Format(time.RFC3339),
+		UpdatedAt: chirp.UpdatedAt.UTC().Format(time.RFC3339),
+		Body:      chirp.Body,
+		UserID:    chirp.UserID.String(),
+	}
+	respondWithJSON(w, http.StatusCreated, respData)
 }
 
 func (cfg *apiConfig) handleCreateUser(w http.ResponseWriter, req *http.Request) {
