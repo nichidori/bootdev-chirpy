@@ -115,7 +115,7 @@ func (cfg *apiConfig) handleCreateChirp(w http.ResponseWriter, req *http.Request
 	}
 
 	chirp, err := cfg.dbQueries.CreateChirp(req.Context(), database.CreateChirpParams{
-		Body:   reqData.Body,
+		Body:   replaceBadWords(reqData.Body),
 		UserID: userId,
 	})
 	if err != nil {
