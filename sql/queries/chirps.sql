@@ -12,3 +12,7 @@ RETURNING *;
 -- name: GetAllChirps :many
 SELECT * FROM CHIRPS
 ORDER BY created_at;
+
+-- name: GetChirpByID :one
+SELECT * FROM CHIRPS
+WHERE id = $1;
