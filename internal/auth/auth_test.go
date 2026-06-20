@@ -3,6 +3,9 @@ package auth
 import (
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/google/uuid"
 )
 
 func TestHashPassword(t *testing.T) {
@@ -67,5 +70,50 @@ func TestHashPassword_EmptyString(t *testing.T) {
 	}
 	if !strings.HasPrefix(hash, "$argon2id$") {
 		t.Errorf("HashPassword returned hash without argon2id prefix for empty string: %s", hash)
+	}
+}
+
+func TestValidateJWT_Valid(t *testing.T) {
+	userID := uuid.New()
+	secret := "test-secret"
+	tokenString, err := MakeJWT(userID, secret, time.Hour)
+	if err != nil {
+		t.Fatalf("MakeJWT failed: %v", err)
+	}
+
+	parsedID, err := ValidateJWT(tokenString, secret)
+	if err != nil {
+		t.Errorf("ValidateJWT failed for valid token: %v", err)
+	}
+	if parsedID != userID {
+		t.Errorf("ValidateJWT returned wrong user ID: got %v, want %v", parsedID, userID)
+	}
+}
+
+func TestValidateJWT_Expired(t *testing.T) {
+	userID := uuid.New()
+	secret := "test-secret"
+	tokenString, err := MakeJWT(userID, secret, -time.Hour)
+	if err != nil {
+		t.Fatalf("MakeJWT failed: %v", err)
+	}
+
+	_, err = ValidateJWT(tokenString, secret)
+	if err == nil {
+		t.Errorf("ValidateJWT should return an error for an expired token")
+	}
+}
+
+func TestValidateJWT_WrongSecret(t *testing.T) {
+	userID := uuid.New()
+	secret := "test-secret"
+	tokenString, err := MakeJWT(userID, secret, time.Hour)
+	if err != nil {
+		t.Fatalf("MakeJWT failed: %v", err)
+	}
+
+	_, err = ValidateJWT(tokenString, "wrong-secret")
+	if err == nil {
+		t.Errorf("ValidateJWT should return an error for a token signed with the wrong secret")
 	}
 }
