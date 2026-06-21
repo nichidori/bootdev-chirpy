@@ -6,9 +6,16 @@ import (
 	"net/http"
 
 	"github.com/google/uuid"
+	"github.com/nichidori/chirpy/internal/auth"
 )
 
 func (cfg *apiConfig) handlePolkaWebhook(w http.ResponseWriter, req *http.Request) {
+	apiKey, err := auth.GetAPIKey(req.Header)
+	if err != nil || apiKey != cfg.polkaKey {
+		respondWithError(w, http.StatusUnauthorized, err.Error())
+		return
+	}
+
 	defer req.Body.Close()
 
 	dat, err := io.ReadAll(req.Body)

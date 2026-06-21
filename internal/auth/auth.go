@@ -69,6 +69,15 @@ func GetBearerToken(headers http.Header) (string, error) {
 	return segments[1], nil
 }
 
+func GetAPIKey(headers http.Header) (string, error) {
+	segments := strings.Split(headers.Get("Authorization"), " ")
+	if len(segments) < 2 || segments[0] != "ApiKey" {
+		return "", fmt.Errorf("invalid auth")
+	}
+
+	return segments[1], nil
+}
+
 func MakeRefreshToken() string {
 	b := make([]byte, 32)
 

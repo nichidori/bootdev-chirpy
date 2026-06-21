@@ -19,6 +19,7 @@ type apiConfig struct {
 	dbQueries      *database.Queries
 	platform       string
 	jwtSecret      string
+	polkaKey       string
 	fileServerHits atomic.Int32
 	jwtExpiresIn   time.Duration
 }
@@ -44,6 +45,7 @@ func main() {
 	dbURL := os.Getenv("DB_URL")
 	platform := os.Getenv("PLATFORM")
 	jwtSecret := os.Getenv("JWT_SECRET")
+	polkaKey := os.Getenv("POLKA_KEY")
 
 	db, err := sql.Open("postgres", dbURL)
 	if err != nil {
@@ -59,6 +61,7 @@ func main() {
 		platform:     platform,
 		jwtSecret:    jwtSecret,
 		jwtExpiresIn: time.Hour,
+		polkaKey:     polkaKey,
 	}
 
 	appHandler := http.StripPrefix("/app", http.FileServer(http.Dir(".")))
