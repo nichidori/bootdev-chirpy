@@ -10,9 +10,13 @@ VALUES (
 RETURNING *;
 
 -- name: GetAllChirps :many
-SELECT * FROM CHIRPS
+SELECT * FROM chirps
 ORDER BY created_at;
 
 -- name: GetChirpByID :one
-SELECT * FROM CHIRPS
+SELECT * FROM chirps
+WHERE id = $1;
+
+-- name: DeleteChirpByID :exec
+DELETE FROM chirps
 WHERE id = $1;
