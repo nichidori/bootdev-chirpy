@@ -55,6 +55,63 @@ func (cfg *apiConfig) handleCreateUser(w http.ResponseWriter, req *http.Request)
 	respondWithJSON(w, http.StatusCreated, respData)
 }
 
+func (cfg *apiConfig) handleUpdateUser(w http.ResponseWriter, req *http.Request) {
+	jwt, err := auth.GetBearerToken(req.Header)
+	if err != nil {
+		respondWithError(w, http.StatusUnauthorized, "invalid token")
+		return
+	}
+
+	userId, err := auth.ValidateJWT(jwt, cfg.jwtSecret)
+	if err != nil {
+		respondWithError(w, http.StatusUnauthorized, "invalid token")
+		return
+	}
+
+	defer req.Body.Close()
+
+	dat, err := io.ReadAll(req.Body)
+	if err != nil {
+		respondWithError(w, http.StatusBadRequest, "Invalid request")
+		return
+	}
+
+	type request struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}
+
+	var reqData request
+	if err := json.Unmarshal(dat, &reqData); err != nil {
+		respondWithError(w, http.StatusBadRequest, "Invalid request")
+		return
+	}
+
+	hashed_password, err := auth.HashPassword(reqData.Password)
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	user, err := cfg.dbQueries.UpdateUser(req.Context(), database.UpdateUserParams{
+		ID:             userId,
+		Email:          reqData.Email,
+		HashedPassword: hashed_password,
+	})
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	respData := User{
+		ID:        user.ID.String(),
+		CreatedAt: user.CreatedAt.UTC().Format(time.RFC3339),
+		UpdatedAt: user.UpdatedAt.UTC().Format(time.RFC3339),
+		Email:     user.Email,
+	}
+	respondWithJSON(w, http.StatusOK, respData)
+}
+
 func (cfg *apiConfig) handleLogin(w http.ResponseWriter, req *http.Request) {
 	defer req.Body.Close()
 
