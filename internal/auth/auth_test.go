@@ -160,3 +160,10 @@ func TestGetBearerToken_MissingToken(t *testing.T) {
 		t.Errorf("GetBearerToken should return an error when no token is present after Bearer")
 	}
 }
+
+func TestMakeRefreshToken_Length(t *testing.T) {
+	token := MakeRefreshToken()
+	if len(token) != 64 {
+		t.Errorf("MakeRefreshToken should return 64 characters long hex string")
+	}
+}

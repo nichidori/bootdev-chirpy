@@ -25,6 +25,7 @@ type apiConfig struct {
 	platform       string
 	jwtSecret      string
 	fileServerHits atomic.Int32
+	jwtExpiresIn   time.Duration
 }
 
 type User struct {
@@ -58,9 +59,10 @@ func main() {
 	mux := http.NewServeMux()
 
 	cfg := apiConfig{
-		dbQueries: dbQueries,
-		platform:  platform,
-		jwtSecret: jwtSecret,
+		dbQueries:    dbQueries,
+		platform:     platform,
+		jwtSecret:    jwtSecret,
+		jwtExpiresIn: time.Hour,
 	}
 
 	appHandler := http.StripPrefix("/app", http.FileServer(http.Dir(".")))
@@ -72,6 +74,8 @@ func main() {
 	mux.HandleFunc("GET /api/chirps/{chirpID}", cfg.handleGetChirp)
 	mux.HandleFunc("POST /api/users", cfg.handleCreateUser)
 	mux.HandleFunc("POST /api/login", cfg.handleLogin)
+	mux.HandleFunc("POST /api/refresh", cfg.handleRefresh)
+	mux.HandleFunc("POST /api/revoke", cfg.handleRevoke)
 	mux.HandleFunc("GET /admin/metrics", cfg.handleMetrics)
 	mux.HandleFunc("POST /admin/reset", cfg.handleReset)
 
@@ -241,9 +245,8 @@ func (cfg *apiConfig) handleLogin(w http.ResponseWriter, req *http.Request) {
 	}
 
 	type request struct {
-		Email            string `json:"email"`
-		Password         string `json:"password"`
-		ExpiresInSeconds *int   `json:"expires_in_second"`
+		Email    string `json:"email"`
+		Password string `json:"password"`
 	}
 
 	var reqData request
@@ -264,20 +267,29 @@ func (cfg *apiConfig) handleLogin(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	expiresIn := time.Hour
-	if reqData.ExpiresInSeconds != nil {
-		expiresIn = time.Duration(*reqData.ExpiresInSeconds) * time.Second
+	jwt, err := auth.MakeJWT(user.ID, cfg.jwtSecret, cfg.jwtExpiresIn)
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, err.Error())
+		return
 	}
 
-	jwt, err := auth.MakeJWT(user.ID, cfg.jwtSecret, expiresIn)
-	if err != nil {
+	refreshToken := auth.MakeRefreshToken()
+	refreshTokenExpiresAt := time.Now().Add(time.Hour * 24 * 60)
+
+	if _, err := cfg.dbQueries.CreateRefreshToken(req.Context(), database.CreateRefreshTokenParams{
+		Token:     refreshToken,
+		UserID:    user.ID,
+		ExpiresAt: refreshTokenExpiresAt,
+		RevokedAt: sql.NullTime{},
+	}); err != nil {
 		respondWithError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 
 	type response struct {
 		User
-		Token string `json:"token"`
+		Token        string `json:"token"`
+		RefreshToken string `json:"refresh_token"`
 	}
 
 	respData := response{
@@ -287,9 +299,71 @@ func (cfg *apiConfig) handleLogin(w http.ResponseWriter, req *http.Request) {
 			UpdatedAt: user.UpdatedAt.UTC().Format(time.RFC3339),
 			Email:     user.Email,
 		},
+		Token:        jwt,
+		RefreshToken: refreshToken,
+	}
+	respondWithJSON(w, http.StatusOK, respData)
+}
+
+func (cfg *apiConfig) handleRefresh(w http.ResponseWriter, req *http.Request) {
+	token, err := auth.GetBearerToken(req.Header)
+	if err != nil {
+		respondWithError(w, http.StatusUnauthorized, "invalid token")
+		return
+	}
+
+	refreshToken, err := cfg.dbQueries.GetRefreshToken(req.Context(), token)
+	if err != nil {
+		respondWithError(w, http.StatusUnauthorized, err.Error())
+		return
+	}
+
+	if time.Now().After(refreshToken.ExpiresAt) {
+		respondWithError(w, http.StatusUnauthorized, "refresh token has expired")
+		return
+	}
+
+	if refreshToken.RevokedAt.Valid {
+		respondWithError(w, http.StatusUnauthorized, "refresh token has been revoked")
+		return
+	}
+
+	user, err := cfg.dbQueries.GetUserFromRefreshToken(req.Context(), refreshToken.Token)
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	jwtExpiresIn := time.Hour
+	jwt, err := auth.MakeJWT(user.ID, cfg.jwtSecret, jwtExpiresIn)
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	type response struct {
+		Token string `json:"token"`
+	}
+
+	respData := response{
 		Token: jwt,
 	}
 	respondWithJSON(w, http.StatusOK, respData)
+}
+
+func (cfg *apiConfig) handleRevoke(w http.ResponseWriter, req *http.Request) {
+	token, err := auth.GetBearerToken(req.Header)
+	if err != nil {
+		respondWithError(w, http.StatusUnauthorized, "invalid token")
+		return
+	}
+
+	if err := cfg.dbQueries.RevokeToken(req.Context(), token); err != nil {
+		respondWithError(w, http.StatusUnauthorized, err.Error())
+		return
+	}
+
+	respondWithJSON(w, http.StatusNoContent, nil)
 }
 
 func (cfg *apiConfig) handleMetrics(w http.ResponseWriter, req *http.Request) {
