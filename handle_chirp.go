@@ -69,9 +69,24 @@ func (cfg *apiConfig) handleCreateChirp(w http.ResponseWriter, req *http.Request
 }
 
 func (cfg *apiConfig) handleGetAllChirps(w http.ResponseWriter, req *http.Request) {
-	chirps, err := cfg.dbQueries.GetAllChirps(req.Context())
+	authorId := req.URL.Query().Get("author_id")
+
+	var chirps []database.Chirp
+	var err error
+
+	if authorId == "" {
+		chirps, err = cfg.dbQueries.GetAllChirps(req.Context())
+	} else {
+		userId, err := uuid.Parse(authorId)
+		if err != nil {
+			respondWithError(w, http.StatusBadRequest, "invalid author_id")
+			return
+		}
+
+		chirps, err = cfg.dbQueries.GetAllChirpsByUserID(req.Context(), userId)
+	}
 	if err != nil {
-		respondWithError(w, http.StatusInternalServerError, err.Error())
+		respondWithError(w, http.StatusNotFound, err.Error())
 		return
 	}
 
