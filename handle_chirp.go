@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -69,15 +70,21 @@ func (cfg *apiConfig) handleCreateChirp(w http.ResponseWriter, req *http.Request
 }
 
 func (cfg *apiConfig) handleGetAllChirps(w http.ResponseWriter, req *http.Request) {
-	authorId := req.URL.Query().Get("author_id")
+	authorIdParam := req.URL.Query().Get("author_id")
+	sortParam := req.URL.Query().Get("sort")
+
+	oldestFirst := true
+	if sortParam == "desc" {
+		oldestFirst = false
+	}
 
 	var chirps []database.Chirp
 	var err error
 
-	if authorId == "" {
+	if authorIdParam == "" {
 		chirps, err = cfg.dbQueries.GetAllChirps(req.Context())
 	} else {
-		userId, err := uuid.Parse(authorId)
+		userId, err := uuid.Parse(authorIdParam)
 		if err != nil {
 			respondWithError(w, http.StatusBadRequest, "invalid author_id")
 			return
@@ -88,6 +95,16 @@ func (cfg *apiConfig) handleGetAllChirps(w http.ResponseWriter, req *http.Reques
 	if err != nil {
 		respondWithError(w, http.StatusNotFound, err.Error())
 		return
+	}
+
+	if oldestFirst {
+		sort.Slice(chirps, func(i, j int) bool {
+			return chirps[i].CreatedAt.Before(chirps[j].CreatedAt)
+		})
+	} else {
+		sort.Slice(chirps, func(i, j int) bool {
+			return chirps[i].CreatedAt.After(chirps[j].CreatedAt)
+		})
 	}
 
 	respData := []Chirp{}
